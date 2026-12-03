@@ -33,7 +33,7 @@ echo '0x0100' > bcdDevice
 echo '0x0200' > bcdUSB
 echo 0 > bDeviceProtocol
 echo 0 > bDeviceSubClass
-echo 8 > bMaxPacketSize0
+echo 64 > bMaxPacketSize0
 
 cd $STRINGS_PATH
 echo "tejado" > manufacturer
