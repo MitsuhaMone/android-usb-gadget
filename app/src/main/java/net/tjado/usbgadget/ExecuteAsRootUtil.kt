@@ -10,57 +10,81 @@ package net.tjado.usbgadget
 
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.io.File
 import java.io.IOException
-import java.lang.Exception
 import java.util.*
 
 data class RootResult(val success: Boolean, val output: String?, val error: String = "")
 
-/*
- * Class by muzikant <http://stackoverflow.com/users/624109/muzikant>
- *
- * Reference:
- * http://muzikant-android.blogspot.com/2011/02/how-to-get-root-access-and-execute.html
- * http://stackoverflow.com/a/7102780
- */
 object ExecuteAsRootUtil {
+    private val SU_CANDIDATES = arrayOf(
+        "/data/adb/ap/bin/su",
+        "/data/adb/ksu/bin/su",
+        "/system/bin/su",
+        "/system/xbin/su",
+        "/sbin/su",
+        "/debug_ramdisk/su",
+        "/vendor/bin/su",
+        "/su/bin/su"
+    )
+
+    fun startSuProcess(extraCommand: String? = null): Process {
+        val suBin = SU_CANDIDATES.firstOrNull { File(it).exists() }
+        if (suBin != null) {
+            return try {
+                if (extraCommand != null) {
+                    ProcessBuilder(suBin, "-c", extraCommand).start()
+                } else {
+                    ProcessBuilder(suBin).start()
+                }
+            } catch (_: IOException) {
+                startViaShell(extraCommand)
+            }
+        }
+        return startViaShell(extraCommand)
+    }
+
+    private fun startViaShell(extraCommand: String?): Process {
+        val envPath = "PATH=\"\$PATH:/data/adb/ap/bin:/data/adb/ksu/bin:/sbin:/debug_ramdisk:/system/bin:/system/xbin\""
+        return if (extraCommand != null) {
+            val escaped = extraCommand.replace("'", "'\\''")
+            ProcessBuilder("/system/bin/sh", "-c", "$envPath exec su -c '$escaped'").start()
+        } else {
+            ProcessBuilder("/system/bin/sh", "-c", "$envPath exec su").start()
+        }
+    }
+
     fun canRunRootCommands(): Boolean {
         var retval = false
-        val suProcess: Process
         try {
-            suProcess = Runtime.getRuntime().exec("su")
+            val suProcess = startSuProcess()
             val os = DataOutputStream(suProcess.outputStream)
             val osRes = DataInputStream(suProcess.inputStream)
 
-            if (null != os && null != osRes) {
-                // Getting the id of the current user to check if this is root
-                os.writeBytes("id\n")
+            os.writeBytes("id\n")
+            os.flush()
+            val currUid = osRes.readLine()
+            val exitSu: Boolean
+
+            if (null == currUid) {
+                retval = false
+                exitSu = false
+                Log.d("ROOT", "Can't get root access or denied by user")
+            } else if (currUid.contains("uid=0")) {
+                retval = true
+                exitSu = true
+                Log.d("ROOT", "Root access granted")
+            } else {
+                retval = false
+                exitSu = true
+                Log.d("ROOT", "Root access rejected: $currUid")
+            }
+
+            if (exitSu) {
+                os.writeBytes("\nexit\n")
                 os.flush()
-                val currUid = osRes.readLine()
-                val exitSu: Boolean
-
-                if (null == currUid) {
-                    retval = false
-                    exitSu = false
-                    Log.d("ROOT", "Can't get root access or denied by user")
-                } else if (currUid.contains("uid=0")) {
-                    retval = true
-                    exitSu = true
-                    Log.d("ROOT", "Root access granted")
-                } else {
-                    retval = false
-                    exitSu = true
-                    Log.d("ROOT", "Root access rejected: $currUid")
-                }
-
-                if (exitSu) {
-                    os.writeBytes("\nexit\n")
-                    os.flush()
-                }
             }
         } catch (e: Exception) {
-            // Can't get root !
-            // Probably broken pipe exception on trying to write to output stream (os) after su failed, meaning that the device is not rooted
             retval = false
             Log.d("ROOT", "Root access rejected [" + e.javaClass.name + "] : " + e.message)
         }
@@ -79,7 +103,7 @@ object ExecuteAsRootUtil {
 
         try {
             if (commands != null && commands.isNotEmpty()) {
-                val suProcess = Runtime.getRuntime().exec("su -")
+                val suProcess = startSuProcess()
                 val stdin = DataOutputStream(suProcess.outputStream)
                 val stdout = suProcess.inputStream
                 val stderr = suProcess.errorStream
